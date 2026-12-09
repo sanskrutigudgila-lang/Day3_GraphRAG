@@ -1,0 +1,6 @@
+langgraph
+langchain-openai
+networkx
+fastapi
+uvicorn
+pypdf

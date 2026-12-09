@@ -1,0 +1,168 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Graph RAG — LangGraph + Sonnet 5.5</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#05070f;color:#dde;display:flex;height:100vh}
+#view{flex:1;position:relative}#view canvas{display:block}
+#side{width:380px;display:flex;flex-direction:column;border-left:1px solid #223;background:#0b0f1c;padding:12px;gap:10px}
+#drop{border:2px dashed #446;border-radius:8px;padding:14px;text-align:center;cursor:pointer;font-size:14px}
+#drop.over{background:#1a2240}button{background:#3b5bdb;color:#fff;border:0;border-radius:6px;padding:8px 12px;cursor:pointer}
+button.sec{background:#2a2f45}#log{flex:1;overflow:auto;font-size:14px;line-height:1.4}
+.msg{margin-bottom:10px;padding:8px;border-radius:6px;background:#141a2e;white-space:pre-wrap}.msg.u{background:#1d2a55}
+.tri{font-size:12px;color:#8fa}#row{display:flex;gap:6px}input[type=text]{flex:1;padding:8px;border-radius:6px;border:1px solid #334;background:#10152a;color:#fff}
+#samples label{display:flex;gap:8px;align-items:center;background:#141a2e;padding:6px 8px;border-radius:6px;cursor:pointer}#pick{background:#3b5bdb;color:#fff;border-radius:6px;padding:8px 12px;cursor:pointer;text-align:center;font-size:13.33px}#info{background:#10152a;border-radius:6px;padding:6px 8px;font-size:12px;max-height:38%;overflow:auto}#info summary{cursor:pointer;color:#9ab}#info table{width:100%;border-collapse:collapse}#info td{padding:1px 4px;border-bottom:1px solid #1b2240}#info td:last-child{text-align:right;color:#8fd}#info h4{margin:8px 0 2px;color:#bcd;font-size:12px}#lastq{color:#fc6}#title h1{margin:0;font-size:24px;letter-spacing:.5px;background:linear-gradient(90deg,#74c0fc,#91a7ff,#ffd43b);-webkit-background-clip:text;background-clip:text;color:transparent}#title div{font-size:12px;color:#8a95b8;margin-top:2px}#title{padding-bottom:8px;border-bottom:1px solid #223}#asklabel{font-size:13px;color:#9ab;margin-bottom:4px}#go{background:#2f9e44;font-weight:600;padding:8px 22px;font-size:15px}#go:hover{background:#37b24d}#row input{font-size:14px}#kbox{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:#9ab}#k{width:60px;padding:4px;border-radius:6px;border:1px solid #334;background:#10152a;color:#fff}#log details{margin-top:6px;font-size:12px}#log details pre{white-space:pre-wrap;margin:4px 0;color:#bcc;background:#0d1224;padding:6px;border-radius:4px}#tip{position:absolute;pointer-events:none;background:#000b;padding:3px 8px;border-radius:4px;font-size:12px;display:none}
+#stat{position:absolute;left:12px;top:10px;font-size:13px;color:#99a}
+</style></head><body>
+<div id="view"><div id="stat">No graph yet — select sample data and click Build graph</div><div id="tip"></div></div>
+<div id="side">
+  <div id="title"><h1>Graph RAG</h1><div>Knowledge-graph question answering · LangGraph · Sonnet 5.5 via OpenRouter</div></div>
+  <div style="font-size:13px;color:#9ab">Select sample data to build the graph:</div>
+  <div id="samples" style="font-size:14px;display:flex;flex-direction:column;gap:6px"></div>
+  <button id="build" disabled>Build graph</button>
+  <div style="display:flex;gap:6px"><button class="sec" id="rot">Pause rotation</button></div>
+  <details id="info" open><summary>Details: hyperparameters &amp; KPIs</summary><div id="kpi">loading…</div></details>
+  <div id="log"></div>
+  <div id="askbox"><div id="asklabel">Ask a question</div><div id="row"><input type="text" id="q" placeholder="e.g. Who founded SpaceX and what else do they lead?"><button id="go">Ask</button></div><div id="kbox"><label for="k">Top-k chunks</label><input type="number" id="k" min="1" max="20" value="6"></div></div>
+</div>
+<script>
+// Panel logic: plain script, independent of WebGL/three.js so buttons always work.
+var graph={nodes:[],links:[]},hl=new Set();
+function draw(){ if(window.drawGraph){try{window.drawGraph(graph,hl)}catch(e){console.error(e)}} document.getElementById('stat').textContent=graph.nodes.length?graph.nodes.length+' nodes \u00b7 '+graph.links.length+' edges':'No graph yet \u2014 select sample data and click Build graph'; }
+window.addEventListener('graph-ready',draw);
+// Canvas 2D fallback (no WebGL needed): same spherical layout, drag to rotate, wheel to zoom.
+window.startCanvasFallback=function(){
+  const view=document.getElementById('view'),tip=document.getElementById('tip');
+  view.querySelectorAll('canvas').forEach(c=>c.remove());
+  const cv=document.createElement('canvas');view.appendChild(cv);const cx=cv.getContext('2d');
+  let ry=0,rx=-0.3,zoom=1,auto=true,drag=null,mouse=null,G={nodes:[],links:[]},H=new Set(),P=[];
+  const D=330;
+  function size(){cv.width=view.clientWidth;cv.height=view.clientHeight}
+  addEventListener('resize',size);size();
+  function rot(p){let x=p[0]*Math.cos(ry)+p[2]*Math.sin(ry),z=-p[0]*Math.sin(ry)+p[2]*Math.cos(ry),y=p[1];
+    const y2=y*Math.cos(rx)-z*Math.sin(rx),z2=y*Math.sin(rx)+z*Math.cos(rx);return [x,y2,z2]}
+  function proj(p){const r=rot(p),k=D/(D-r[2])*zoom*Math.min(cv.width,cv.height)/300;return {x:cv.width/2+r[0]*k,y:cv.height/2-r[1]*k,z:r[2],k}}
+  window.drawGraph=(g,hl)=>{G=g;H=hl};
+  window.toggleRotate=()=>(auto=!auto);
+  cv.onmousedown=e=>{drag=[e.clientX,e.clientY];auto=false};
+  addEventListener('mouseup',()=>{drag=null});
+  cv.onmousemove=e=>{const r=cv.getBoundingClientRect();mouse=[e.clientX-r.left,e.clientY-r.top];
+    if(drag){ry+=(e.clientX-drag[0])*0.01;rx+=(e.clientY-drag[1])*0.01;drag=[e.clientX,e.clientY]}};
+  cv.onmouseleave=()=>{mouse=null;tip.style.display='none'};
+  cv.onwheel=e=>{e.preventDefault();zoom=Math.max(0.4,Math.min(3,zoom*(e.deltaY<0?1.1:0.9)))};
+  (function loop(){
+    requestAnimationFrame(loop);if(auto)ry+=0.004;
+    cx.clearRect(0,0,cv.width,cv.height);
+    const R=proj([0,0,0]);cx.strokeStyle='#1a2a66';cx.globalAlpha=0.5;cx.beginPath();cx.arc(R.x,R.y,98*R.k,0,7);cx.stroke();cx.globalAlpha=1;
+    const byId={};P=G.nodes.map(n=>{const p=proj([n.x,n.y,n.z]);p.n=n;byId[n.id]=p;return p});
+    const raw={};G.nodes.forEach(n=>raw[n.id]=[n.x,n.y,n.z]);
+    G.links.forEach(l=>{const a=raw[l.source],b=raw[l.target];if(!a||!b)return;
+      const m=[(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2],len=Math.hypot(...m)||1,d=Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]),t=(100+d*0.35)/len;
+      const pa=byId[l.source],pb=byId[l.target],pm=proj([m[0]*t,m[1]*t,m[2]*t]);
+      const hot=H.has(l.source)&&H.has(l.target);cx.strokeStyle=hot?'#ffd43b':'#5c7cfa';cx.globalAlpha=hot?0.95:Math.max(0.1,0.12+0.3*(pm.z+150)/300);
+      cx.beginPath();cx.moveTo(pa.x,pa.y);cx.quadraticCurveTo(2*pm.x-(pa.x+pb.x)/2,2*pm.y-(pa.y+pb.y)/2,pb.x,pb.y);cx.stroke()});
+    cx.globalAlpha=1;let hover=null,best=12;
+    P.slice().sort((a,b)=>a.z-b.z).forEach(p=>{const n=p.n,rad=(1.8+Math.min(n.degree,10)*0.5)*p.k;
+      cx.globalAlpha=Math.max(0.35,Math.min(1,0.6+p.z/250));cx.fillStyle=H.has(n.id)?'#ffd43b':'hsl('+((0.6-Math.min(n.degree,12)/40)*360)+',80%,60%)';
+      cx.beginPath();cx.arc(p.x,p.y,rad,0,7);cx.fill();
+      if(mouse){const d=Math.hypot(p.x-mouse[0],p.y-mouse[1]);if(d<Math.max(rad,best)&&p.z>-20||d<best){best=d;hover=p}}});
+    cx.globalAlpha=1;
+    if(hover){const r=cv.getBoundingClientRect();tip.style.display='block';tip.style.left=mouse[0]+12+'px';tip.style.top=mouse[1]+12+'px';tip.textContent=hover.n.label}else tip.style.display='none';
+  })();
+  window.dispatchEvent(new Event('graph-ready'));
+};
+
+var log=document.getElementById('log');
+function add(text,cls,extra){var d=document.createElement('div');d.className='msg '+(cls||'');d.textContent=text;if(extra){var t=document.createElement('div');t.className='tri';t.textContent=extra;d.appendChild(t)}log.appendChild(d);log.scrollTop=1e9;return d}
+var sampBox=document.getElementById('samples'),bb=document.getElementById('build');
+function checks(){return Array.prototype.map.call(sampBox.querySelectorAll('input:checked'),function(i){return i.value})}
+async function ask(){
+  var qi=document.getElementById('q'),q=qi.value.trim();if(!q)return;qi.value='';add(q,'u');
+  var m=add('Thinking\u2026');
+  try{
+    var r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,top_k:parseInt(document.getElementById('k').value)||6})});
+    if(!r.ok){m.textContent='Error '+r.status;return}
+    var j=await r.json();m.remove();
+    var ans=add(j.answer,'',j.triples.slice(0,8).map(function(t){return t.s+' \u2014'+t.r+'\u2192 '+t.o}).join('\n'));
+    var dt=document.createElement('details');dt.open=true;var sm=document.createElement('summary');sm.textContent='Top-k retrieved chunks: '+j.chunks.length+' (k='+j.top_k+', '+j.kpi.retrieval+')';dt.appendChild(sm);
+    j.chunks.forEach(function(c,i){var p=document.createElement('pre');p.textContent='#'+(i+1)+' ['+c.id+'] '+c.source+'\n'+c.text;dt.appendChild(p)});ans.appendChild(dt);
+    hl=new Set(j.nodes);lastQ=j.kpi;draw();loadStats();
+  }catch(e){m.textContent='Error: '+e}
+}
+async function loadSamples(){
+  try{
+    var res=await (await fetch('/samples')).json();
+    bb.disabled=!res.files.length;res.files.forEach(function(n){var l=document.createElement('label'),i=document.createElement('input');i.type='checkbox';i.checked=true;i.value=n;i.onchange=function(){bb.disabled=!checks().length};l.appendChild(i);l.appendChild(document.createTextNode(n));sampBox.appendChild(l)});
+  }catch(e){sampBox.textContent='Could not load sample list: '+e}
+}
+bb.onclick=async function(){
+  var files=checks();bb.disabled=true;bb.textContent='Building\u2026';
+  var m=add('Extracting graph from '+files.join(', ')+' \u2026 (10-30 s)');
+  try{
+    var r=await fetch('/build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({files:files})});
+    if(!r.ok){m.textContent='Build failed: '+r.status;return}
+    var j=await r.json();m.textContent='Built: '+Object.keys(j.results).map(function(k){return k+' ('+j.results[k].chunks+' chunks, '+j.results[k].triples+' triples)'}).join('; ');
+    hl=new Set();graph=j.graph;lastQ='';draw();loadStats();
+  }catch(e){m.textContent='Build error: '+e}
+  finally{bb.textContent='Build graph';bb.disabled=!checks().length}
+};
+document.getElementById('go').onclick=ask;document.getElementById('q').onkeydown=function(e){if(e.key==='Enter')ask()};
+document.getElementById('rot').onclick=function(e){if(!window.toggleRotate)return;var on=window.toggleRotate();e.target.textContent=on?'Pause rotation':'Resume rotation'};
+function tbl(o){return '<table>'+Object.keys(o).map(function(k){var v=o[k];if(v===null)v='\u2014';if(Array.isArray(v))v=v.join(', ');return '<tr><td>'+k.replace(/_/g,' ')+'</td><td>'+v+'</td></tr>'}).join('')+'</table>'}
+function pairs(a,k){return '<table>'+a.map(function(x){return '<tr><td>'+x.name+'</td><td>'+x[k]+'</td></tr>'}).join('')+'</table>'}
+var lastQ='';
+async function loadStats(){
+  try{
+    var s=await (await fetch('/stats')).json();
+    document.getElementById('kpi').innerHTML='<h4>Graph KPIs</h4>'+tbl(s.kpis)+'<h4>Triples per source file</h4>'+tbl(s.triples_per_source)+
+      (lastQ?'<h4>Last question</h4><div id="lastq">'+tbl(lastQ)+'</div>':'')+
+      '<h4>Hyperparameters</h4>'+tbl(s.hyperparameters)+'<h4>Top entities (degree)</h4>'+pairs(s.top_entities,'degree')+'<h4>Top relations</h4>'+pairs(s.top_relations,'count');
+  }catch(e){document.getElementById('kpi').textContent='stats unavailable: '+e}
+}
+loadSamples();loadStats();
+fetch('/graph').then(function(r){return r.json()}).then(function(g){graph=g;draw()});
+</script>
+<script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
+<script type="module">
+// 3D renderer: if WebGL/three.js fails, only the sphere is lost; the panel keeps working.
+try{
+const THREE=await import('three');
+const {OrbitControls}=await import('/static/vendor/OrbitControls.js');
+const view=document.getElementById('view'),tip=document.getElementById('tip');
+const scene=new THREE.Scene();
+const cam=new THREE.PerspectiveCamera(55,1,1,2000);cam.position.set(0,0,330);
+const ren=new THREE.WebGLRenderer({antialias:true});view.appendChild(ren.domElement);
+const ctl=new OrbitControls(cam,ren.domElement);ctl.autoRotate=true;ctl.autoRotateSpeed=0.8;ctl.enableDamping=true;
+const root=new THREE.Group();scene.add(root);
+root.add(new THREE.Mesh(new THREE.SphereGeometry(98,48,32),new THREE.MeshBasicMaterial({color:0x1a2a66,wireframe:true,transparent:true,opacity:0.12})));
+const gg=new THREE.Group();root.add(gg);
+function resize(){ren.setSize(view.clientWidth,view.clientHeight);cam.aspect=view.clientWidth/view.clientHeight;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+let meshes=[];
+window.drawGraph=(g,hl)=>{
+  gg.clear();meshes=[];const byId={};
+  g.nodes.forEach(n=>{
+    const c=hl.has(n.id)?0xffd43b:new THREE.Color().setHSL(0.6-Math.min(n.degree,12)/40,0.8,0.6).getHex();
+    const m=new THREE.Mesh(new THREE.SphereGeometry(1.8+Math.min(n.degree,10)*0.5,16,12),new THREE.MeshBasicMaterial({color:c}));
+    m.position.set(n.x,n.y,n.z);m.userData=n;gg.add(m);meshes.push(m);byId[n.id]=m;
+  });
+  g.links.forEach(l=>{
+    const a=byId[l.source]?.position,b=byId[l.target]?.position;if(!a||!b)return;
+    const mid=a.clone().add(b).multiplyScalar(0.5);mid.setLength(100+a.distanceTo(b)*0.35);
+    const hot=hl.has(l.source)&&hl.has(l.target);
+    gg.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(new THREE.QuadraticBezierCurve3(a,mid,b).getPoints(24)),
+      new THREE.LineBasicMaterial({color:hot?0xffd43b:0x5c7cfa,transparent:true,opacity:hot?0.95:0.35})));
+  });
+};
+window.toggleRotate=()=>(ctl.autoRotate=!ctl.autoRotate);
+const ray=new THREE.Raycaster(),mouse=new THREE.Vector2();
+ren.domElement.addEventListener('mousemove',e=>{
+  const r=ren.domElement.getBoundingClientRect();mouse.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
+  ray.setFromCamera(mouse,cam);const h=ray.intersectObjects(meshes)[0];
+  if(h){tip.style.display='block';tip.style.left=e.clientX-r.left+12+'px';tip.style.top=e.clientY-r.top+12+'px';tip.textContent=h.object.userData.label}else tip.style.display='none';
+});
+(function loop(){requestAnimationFrame(loop);ctl.update();ren.render(scene,cam)})();
+window.dispatchEvent(new Event('graph-ready'));
+}catch(e){
+  console.error('3D view failed',e);
+  window.__err=String(e);window.startCanvasFallback();
+}
+</script></body></html>

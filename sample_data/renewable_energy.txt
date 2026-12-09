@@ -1,0 +1,9 @@
+Tesla manufactures solar panels, the Solar Roof, and Megapack battery storage. Tesla was led by Elon Musk and is headquartered in Austin, Texas. Megapack batteries store energy from solar farms and wind farms.
+
+Orsted is a Danish company that builds offshore wind farms, including Hornsea in the United Kingdom. Denmark is a world leader in wind power. Vestas, also Danish, manufactures wind turbines used by Orsted.
+
+China is the largest producer of solar panels, with manufacturers such as LONGi Green Energy and JinkoSolar. The Three Gorges Dam in China is the world's largest hydroelectric power station.
+
+Microsoft and Amazon are the largest corporate buyers of renewable energy, signing power purchase agreements to supply their AI data centers. Google has pledged to run its data centers on carbon-free energy by 2030, which matters for training models like Gemini. NVIDIA GPUs in these data centers drive rising electricity demand.
+
+NASA uses solar arrays to power the International Space Station, and SpaceX Crew Dragon and Starlink satellites also rely on solar panels.
